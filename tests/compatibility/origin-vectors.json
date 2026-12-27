@@ -1,0 +1,65 @@
+{
+  "normalization": [
+    {
+      "input": " HTTPS://EXAMPLE.COM/ ",
+      "expected": "https://example.com"
+    },
+    {
+      "input": "http://127.0.0.1:8000",
+      "expected": "http://127.0.0.1:8000"
+    },
+    {
+      "input": "https://[2001:db8::1]:8443/",
+      "expected": "https://[2001:db8::1]:8443"
+    },
+    {
+      "input": "https://*.SITES.EXAMPLE.ORG/",
+      "expected": "https://*.sites.example.org"
+    }
+  ],
+  "invalid": [
+    "",
+    "*",
+    "ftp://example.com",
+    "https://user@example.com",
+    "https://example.com/path",
+    "https://example.com?query=1",
+    "https://example.com#fragment",
+    "https://*.127.0.0.1",
+    "https://nested.*.example.com",
+    "https://*.localhost",
+    "https://not valid.example.com"
+  ],
+  "matches": [
+    {
+      "policy": ["https://example.com"],
+      "origin": "HTTPS://EXAMPLE.COM/",
+      "allowed": true
+    },
+    {
+      "policy": ["https://*.example.com:8443"],
+      "origin": "https://app.example.com:8443",
+      "allowed": true
+    },
+    {
+      "policy": ["https://*.example.com:8443"],
+      "origin": "https://example.com:8443",
+      "allowed": false
+    },
+    {
+      "policy": ["https://*.example.com:8443"],
+      "origin": "https://nested.app.example.com:8443",
+      "allowed": false
+    },
+    {
+      "policy": ["https://*.example.com:8443"],
+      "origin": "http://app.example.com:8443",
+      "allowed": false
+    },
+    {
+      "policy": ["https://*.example.com:8443"],
+      "origin": "https://app.example.com",
+      "allowed": false
+    }
+  ]
+}
