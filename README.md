@@ -176,8 +176,14 @@ declares the release being worked toward, `X.Y.Z`.
   unless one is pinned or `--pre` is passed.
 - A merge to `main` publishes `X.Y.Z`, then tags the merge `vX.Y.Z` and creates
   its GitHub release (`publish-to-pypi.yml`).
-- After a release, `development` must declare the next version before its next
-  push; a declared version that is already on PyPI stops the build.
+- After a release, `development` must declare the next version; a declared
+  version that is already on PyPI stops its build. The release workflow does
+  this itself: once `X.Y.Z` is published and tagged, it merges the release into
+  `development`, raises the patch number in `pyproject.toml` and `uv.lock`,
+  opens an empty `X.Y.(Z+1)` heading in `CHANGELOG.md`, and pushes the commit
+  (`scripts/next_release_version.py`). It does nothing when `development`
+  already declares a later version. That push starts no development build;
+  the next push does.
 
 Both publish through PyPI trusted publishing; no token is stored.
 
