@@ -16,8 +16,11 @@ application adds:
   origins.
 - The WebSocket check and the settings loader for the six `FASTAPI_*`
   variables, with the server limits returned as plain data.
-- Outside a hosted process, and with none of those settings set, the CORS
-  layer and the WebSocket check are skipped.
+- Outside a hosted process no setting is required: `FASTAPI_CORS_ALLOW_ORIGINS`
+  alone installs CORS and the WebSocket check, the four server limits are read
+  only when all four are set (only some is an error), and without them the
+  installer returns `None`. With nothing set, CORS and the WebSocket check are
+  skipped.
 - `request_log`, `cors` and `websocket_check` (all `True` by default) leave out
   the matching layer; the health answer is always installed, and with `cors`
   and `websocket_check` both false the CORS and WebSocket settings are not read.

@@ -17,7 +17,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from ._protocols import WEBSOCKET_BRIDGE_SUBPROTOCOL
 from .origins import OriginPolicyError, normalize_request_origin, origin_policy_allows
 from .request_log import bind_request_log_fields
-from .settings import RuntimeSettings
+from .settings import OriginPolicy
 
 
 def _header_values(scope: Scope, name: bytes) -> list[str]:
@@ -87,7 +87,7 @@ async def deny_websocket_handshake(
 class WebSocketPolicyMiddleware:
     """Enforce platform activation, Origin, and reserved-subprotocol policy."""
 
-    def __init__(self, app: ASGIApp, *, settings: RuntimeSettings) -> None:
+    def __init__(self, app: ASGIApp, *, settings: OriginPolicy) -> None:
         self.app = app
         self.settings = settings
 

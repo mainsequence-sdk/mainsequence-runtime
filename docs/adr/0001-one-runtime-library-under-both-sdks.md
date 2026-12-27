@@ -112,6 +112,13 @@ already use.
   layer and the WebSocket check. A developer can then run the application on
   their own machine without platform settings.
 
+When not hosted, no setting is required and each layer uses what is set.
+`FASTAPI_CORS_ALLOW_ORIGINS` alone is enough for CORS and the WebSocket check,
+so a local browser client works without the other five. The reserved prefix
+defaults to the canonical value. The four server limits are read only when all
+four are set; only some of them set is refused as a likely typo. Without them
+the installer returns `None`, meaning there are no limits to give the server.
+
 The server limits (ping interval and timeout, maximum message size, message
 compression) are returned as plain data. The SDK gives them to its server. The
 library does not depend on any server.

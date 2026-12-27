@@ -87,8 +87,10 @@ lifecycle, HTTP and WebSocket log; `cors=False` leaves out CORS;
 not, and the call returns `None`. The health layer still writes its readiness
 warnings when the request log is left out.
 
-The return value holds the settings that were read, or `None` when the CORS
-layer and the WebSocket check were skipped or left out (see below).
+The return value holds the settings that were read, or `None` when there are
+no server limits to give the server: always outside a hosted process when the
+four limits are not set, even if CORS and the WebSocket check are installed
+from the origin list (see below). A hosted process always gets the settings.
 `settings.server_limits()` returns, as plain data, the values the server
 itself must enforce:
 
@@ -136,10 +138,17 @@ A process is hosted when any of `APP_NAME`, `FASTAPI_PUBLIC_BASE_URL`,
 
 - Hosted: all six settings are required. A missing or invalid one raises
   `RuntimeSettingsError` at install.
-- Not hosted, and none of the six is set: the CORS layer and the WebSocket
-  check are skipped. The health answer and the request log are still
-  installed. This is the usual case on a developer's machine.
-- Not hosted, but some are set: they are checked as if hosted.
+- Not hosted: none is required, and each one that is set is checked as if
+  hosted.
+  - `FASTAPI_CORS_ALLOW_ORIGINS` set and not empty: the CORS layer and the
+    WebSocket check are installed from that list alone. The reserved prefix
+    comes from `FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX` when set, otherwise
+    the canonical value. Unset or empty: both are skipped.
+  - The four server limits (ping interval, ping timeout, largest message,
+    per-message deflate): all four set, they are returned; none set, the call
+    returns `None`; only some set raises `RuntimeSettingsError`.
+  - With nothing set, only the health answer and the request log are
+    installed. This is the usual case on a developer's machine.
 
 The log lines also carry deployment identifiers when the platform sets them,
 such as `MAINSEQUENCE_ORGANIZATION_ENVIRONMENT_UID`.
