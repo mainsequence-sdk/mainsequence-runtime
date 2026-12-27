@@ -65,6 +65,9 @@ install_runtime_layers(
     component: str = "fapi_runtime",
     runtime_kind: str = "fastapi",
     environment: Mapping[str, str] | None = None,  # defaults to os.environ
+    request_log: bool = True,
+    cors: bool = True,
+    websocket_check: bool = True,
 ) -> RuntimeSettings | None
 ```
 
@@ -75,8 +78,17 @@ already built or the layers are already installed.
 `component` and `runtime_kind` are written on every log line. The defaults are
 the values for a FastAPI application; an SDK passes its own.
 
+The health answer is always installed, outside everything the application
+adds. An SDK that provides its own request log, CORS handling or WebSocket
+check leaves out the matching layer: `request_log=False` leaves out the
+lifecycle, HTTP and WebSocket log; `cors=False` leaves out CORS;
+`websocket_check=False` leaves out the WebSocket check. With both `cors` and
+`websocket_check` false, the six settings below are not read at all, hosted or
+not, and the call returns `None`. The health layer still writes its readiness
+warnings when the request log is left out.
+
 The return value holds the settings that were read, or `None` when the CORS
-layer and the WebSocket check were skipped (see below).
+layer and the WebSocket check were skipped or left out (see below).
 `settings.server_limits()` returns, as plain data, the values the server
 itself must enforce:
 

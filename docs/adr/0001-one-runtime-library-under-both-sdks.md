@@ -82,6 +82,13 @@ The guarantee comes from one installer, `install_runtime_layers`:
 The order, outermost first, is the wrapping program's: the health answer, the
 request log and lifecycle log, CORS, the WebSocket check, the application.
 
+The health answer is always installed. An SDK that builds its own request
+log, CORS handling or WebSocket check can leave out the matching layer with
+`request_log=False`, `cors=False` or `websocket_check=False`; the remaining
+layers keep their order and stay outermost. With both `cors` and
+`websocket_check` false, the CORS and WebSocket settings are not read, so
+installing the health answer alone never fails because of them.
+
 Starlette builds the middleware stack lazily since version 0.24. The library
 requires at least that version.
 

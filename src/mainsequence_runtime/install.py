@@ -18,6 +18,9 @@ Order, outermost first:
 3. CORS;
 4. the WebSocket check;
 5. the application.
+
+The health answer is always installed. The caller may leave out the request
+log, CORS or the WebSocket check when it provides its own.
 """
 
 from __future__ import annotations
@@ -63,13 +66,17 @@ def _settings_for(environment: Mapping[str, str]) -> RuntimeSettings | None:
     return load_runtime_settings(environment)
 
 
-def _cors_rules(settings: RuntimeSettings | None, logger: Any) -> tuple[list[str], str | None]:
+def _cors_rules(
+    settings: RuntimeSettings | None, logger: Any, *, enabled: bool
+) -> tuple[list[str], str | None]:
     if settings is None:
         return [], None
     try:
         exact_origins, allow_origin_regex = cors_origin_rules(list(settings.allowed_origins))
     except OriginPolicyError as exc:
         raise RuntimeSettingsError(f"Invalid CORS policy: {exc}") from exc
+    if not enabled:
+        return [], None
     if exact_origins or allow_origin_regex is not None:
         safe_log(
             logger,
@@ -87,6 +94,9 @@ def install_runtime_layers(
     component: str = DEFAULT_COMPONENT,
     runtime_kind: str = DEFAULT_RUNTIME_KIND,
     environment: Mapping[str, str] | None = None,
+    request_log: bool = True,
+    cors: bool = True,
+    websocket_check: bool = True,
 ) -> RuntimeSettings | None:
     """Install the platform's runtime layers around ``app``, outside everything else.
 
@@ -96,6 +106,12 @@ def install_runtime_layers(
 
     ``component`` and ``runtime_kind`` are written on every log line.
     ``environment`` defaults to ``os.environ``.
+
+    The health answer is always installed. ``request_log=False`` leaves out
+    the lifecycle, HTTP and WebSocket log layers; ``cors=False`` leaves out the
+    CORS layer; ``websocket_check=False`` leaves out the WebSocket check. When
+    both ``cors`` and ``websocket_check`` are false, the CORS and WebSocket
+    settings are not read at all and ``None`` is returned, hosted or not.
 
     Return the WebSocket and CORS settings that were read, so the caller can
     give ``settings.server_limits()`` to its server; or ``None`` when those
@@ -123,9 +139,13 @@ def install_runtime_layers(
         )
 
     require_deployment_health_path_available(app)
-    settings = _settings_for(os.environ if environment is None else environment)
+    settings = (
+        _settings_for(os.environ if environment is None else environment)
+        if cors or websocket_check
+        else None
+    )
     logger = get_logger(f"mainsequence_runtime.{component}")
-    exact_origins, allow_origin_regex = _cors_rules(settings, logger)
+    exact_origins, allow_origin_regex = _cors_rules(settings, logger, enabled=cors)
     reserved_prefix = (
         settings.auth_subprotocol_prefix
         if settings is not None
@@ -138,7 +158,7 @@ def install_runtime_layers(
         # checked again once the application is complete.
         require_deployment_health_path_available(app)
         stack = build_application_stack()
-        if settings is not None:
+        if websocket_check and settings is not None:
             stack = WebSocketPolicyMiddleware(stack, settings=settings)
         if exact_origins or allow_origin_regex is not None:
             stack = CORSMiddleware(
@@ -148,12 +168,13 @@ def install_runtime_layers(
                 allow_methods=["*"],
                 allow_headers=["*"],
             )
-        stack = wrap_request_log(
-            stack,
-            component=component,
-            runtime_kind=runtime_kind,
-            reserved_websocket_subprotocol_prefix=reserved_prefix,
-        )
+        if request_log:
+            stack = wrap_request_log(
+                stack,
+                component=component,
+                runtime_kind=runtime_kind,
+                reserved_websocket_subprotocol_prefix=reserved_prefix,
+            )
         return DeploymentHealthMiddleware(stack, readiness_owner=app, component=component)
 
     setattr(build_middleware_stack, _INSTALLED_MARK, True)

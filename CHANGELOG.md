@@ -6,7 +6,7 @@ First version. The platform's runtime layers for a Starlette or FastAPI
 application, installed by one call that keeps them outside everything the
 application adds:
 
-- `install_runtime_layers(app, *, component="fapi_runtime", runtime_kind="fastapi", environment=None)`.
+- `install_runtime_layers(app, *, component="fapi_runtime", runtime_kind="fastapi", environment=None, request_log=True, cors=True, websocket_check=True)`.
 - The deployment health answer on `GET /ms-health-deployment`, with the
   optional readiness check on `app.state.mainsequence_deployment_readiness_check`.
 - The request log, the WebSocket connection log and the lifecycle log, with
@@ -18,3 +18,6 @@ application adds:
   variables, with the server limits returned as plain data.
 - Outside a hosted process, and with none of those settings set, the CORS
   layer and the WebSocket check are skipped.
+- `request_log`, `cors` and `websocket_check` (all `True` by default) leave out
+  the matching layer; the health answer is always installed, and with `cors`
+  and `websocket_check` both false the CORS and WebSocket settings are not read.

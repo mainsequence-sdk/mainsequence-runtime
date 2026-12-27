@@ -357,3 +357,159 @@ def test_websocket_check_runs_outside_client_middleware_and_is_logged(
     assert [event["outcome"] for event in connections] == ["success", "rejected"]
     assert connections[1]["error_code"] == "websocket_origin_rejected"
     assert connections[1]["auth_outcome"] == "rejected"
+
+
+def _echo_application() -> FastAPI:
+    app = FastAPI()
+
+    @app.get("/items")
+    def items() -> dict[str, bool]:
+        return {"ok": True}
+
+    @app.websocket("/ws")
+    async def echo(websocket: WebSocket) -> None:
+        await websocket.accept()
+        await websocket.send_text("hello")
+        await websocket.close()
+
+    return app
+
+
+def _websocket_accepted(client: TestClient, origin: str) -> bool:
+    try:
+        with client.websocket_connect("/ws", headers={"Origin": origin}) as websocket:
+            return websocket.receive_text() == "hello"
+    except WebSocketDisconnect:
+        return False
+
+
+def test_health_answer_alone_needs_no_settings_even_when_hosted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _echo_application()
+    recorder = _recording(monkeypatch)
+    health_recorder = RecordingLogger()
+    monkeypatch.setattr("mainsequence_runtime.health.get_logger", lambda _name: health_recorder)
+
+    settings = install_runtime_layers(
+        app, environment=HOSTED, request_log=False, cors=False, websocket_check=False
+    )
+    assert settings is None
+
+    with TestClient(app) as client:
+        health = client.get(DEPLOYMENT_HEALTH_PATH)
+        response = client.get("/items", headers={"Origin": ALLOWED_ORIGIN})
+        assert _websocket_accepted(client, "https://anyone.example.net")
+
+        def failing_check() -> bool:
+            raise RuntimeError("secret detail")
+
+        app.state.mainsequence_deployment_readiness_check = failing_check
+        not_ready = client.get(DEPLOYMENT_HEALTH_PATH)
+
+    assert health.status_code == 200
+    assert health.json() == {"status": "ready"}
+    assert response.status_code == 200
+    assert "access-control-allow-origin" not in response.headers
+    assert "x-request-id" not in response.headers
+    assert recorder.events == []
+
+    # The health layer still writes its own warning without the request log.
+    assert not_ready.status_code == 503
+    assert [(event["level"], event["event"]) for event in health_recorder.events] == [
+        ("warning", "Deployment readiness check failed")
+    ]
+    assert "secret detail" not in str(health_recorder.events)
+
+
+def test_health_answer_alone_stays_outside_client_middleware(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = FastAPI()
+    recorder = _recording(monkeypatch)
+    install_runtime_layers(
+        app, environment=HOSTED, request_log=False, cors=False, websocket_check=False
+    )
+
+    @app.get("/items")
+    def items() -> dict[str, bool]:  # pragma: no cover - blocked before it runs
+        return {"ok": True}
+
+    app.add_middleware(BlockingMiddleware)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["only.example.com"])
+
+    with TestClient(app) as client:
+        health = client.get(DEPLOYMENT_HEALTH_PATH)
+        refused_host = client.get("/items")
+        client.headers["host"] = "only.example.com"
+        blocked = client.get("/items")
+
+    assert health.status_code == 200
+    assert health.json() == {"status": "ready"}
+    assert refused_host.status_code == 400
+    assert blocked.status_code == 403
+    assert recorder.events == []
+
+
+def test_request_log_false_leaves_out_only_the_request_log(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _echo_application()
+    recorder = _recording(monkeypatch)
+    settings = install_runtime_layers(app, environment=_hosted_environment(), request_log=False)
+    assert isinstance(settings, RuntimeSettings)
+
+    with TestClient(app) as client:
+        assert client.get(DEPLOYMENT_HEALTH_PATH).status_code == 200
+        response = client.get("/items", headers={"Origin": ALLOWED_ORIGIN})
+        assert _websocket_accepted(client, ALLOWED_ORIGIN)
+        assert not _websocket_accepted(client, "https://other.example.com")
+
+    assert response.headers["access-control-allow-origin"] == ALLOWED_ORIGIN
+    assert "x-request-id" not in response.headers
+    assert recorder.events == []
+
+
+def test_cors_false_leaves_out_only_cors(monkeypatch: pytest.MonkeyPatch) -> None:
+    app = _echo_application()
+    recorder = _recording(monkeypatch)
+    settings = install_runtime_layers(app, environment=_hosted_environment(), cors=False)
+    assert isinstance(settings, RuntimeSettings)
+
+    with TestClient(app) as client:
+        assert client.get(DEPLOYMENT_HEALTH_PATH).status_code == 200
+        response = client.get("/items", headers={"Origin": ALLOWED_ORIGIN})
+        assert _websocket_accepted(client, ALLOWED_ORIGIN)
+        assert not _websocket_accepted(client, "https://other.example.com")
+
+    assert "access-control-allow-origin" not in response.headers
+    assert response.headers["x-request-id"]
+    assert [event["status_code"] for event in _terminals(recorder)] == [200]
+
+
+def test_websocket_check_false_leaves_out_only_the_websocket_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _echo_application()
+    recorder = _recording(monkeypatch)
+    settings = install_runtime_layers(app, environment=_hosted_environment(), websocket_check=False)
+    assert isinstance(settings, RuntimeSettings)
+
+    with TestClient(app) as client:
+        assert client.get(DEPLOYMENT_HEALTH_PATH).status_code == 200
+        response = client.get("/items", headers={"Origin": ALLOWED_ORIGIN})
+        assert _websocket_accepted(client, "https://other.example.com")
+
+    assert response.headers["access-control-allow-origin"] == ALLOWED_ORIGIN
+    assert [event["status_code"] for event in _terminals(recorder)] == [200]
+    connections = [
+        event for event in recorder.events if event["event"] == "websocket.connection.completed"
+    ]
+    assert [event["outcome"] for event in connections] == ["success"]
+
+
+def test_hosted_without_settings_still_fails_when_one_of_cors_or_websocket_check_is_on() -> None:
+    with pytest.raises(RuntimeSettingsError):
+        install_runtime_layers(FastAPI(), environment=HOSTED, cors=False)
+    with pytest.raises(RuntimeSettingsError):
+        install_runtime_layers(FastAPI(), environment=HOSTED, websocket_check=False)
