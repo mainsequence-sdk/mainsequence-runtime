@@ -68,7 +68,7 @@ install_runtime_layers(
     request_log: bool = True,
     cors: bool = True,
     websocket_check: bool = True,
-) -> RuntimeSettings | None
+) -> None
 ```
 
 Call it once, before the application serves a request or starts its
@@ -83,28 +83,14 @@ adds. An SDK that provides its own request log, CORS handling or WebSocket
 check leaves out the matching layer: `request_log=False` leaves out the
 lifecycle, HTTP and WebSocket log; `cors=False` leaves out CORS;
 `websocket_check=False` leaves out the WebSocket check. With both `cors` and
-`websocket_check` false, the six settings below are not read at all, hosted or
-not, and the call returns `None`. The health layer still writes its readiness
-warnings when the request log is left out.
+`websocket_check` false, the two settings below are not read at all. The
+health layer still writes its readiness warnings when the request log is left
+out.
 
-The return value holds the settings that were read, or `None` when there are
-no server limits to give the server: always outside a hosted process when the
-four limits are not set, even if CORS and the WebSocket check are installed
-from the origin list (see below). A hosted process always gets the settings.
-`settings.server_limits()` returns, as plain data, the values the server
-itself must enforce:
-
-```python
-{
-    "ping_interval_seconds": 20.0,
-    "ping_timeout_seconds": 20.0,
-    "max_message_bytes": 16777216,
-    "per_message_deflate": False,
-}
-```
-
-With Uvicorn these are `ws_ping_interval`, `ws_ping_timeout`, `ws_max_size`
-and `ws_per_message_deflate`. The library does not depend on any server.
+The library does not depend on any server and reads none of its limits. The
+WebSocket ping times and the largest message are settings of the server that
+runs the application; with Uvicorn the platform sets them as `UVICORN_*`
+variables.
 
 ### Readiness check
 
@@ -121,34 +107,27 @@ returned or logged.
 
 ## Settings it reads
 
-The platform backend sets these on every hosted application:
+Two variables. The platform backend sets them on every hosted application;
+neither is required.
 
 | Variable | Meaning |
 | --- | --- |
-| `FASTAPI_CORS_ALLOW_ORIGINS` | Comma-separated allowed origins. Empty means none. A wildcard must be the whole leftmost label, as in `https://*.example.com`, and matches exactly one label. |
-| `FASTAPI_WEBSOCKET_PING_INTERVAL_SECONDS` | Greater than 0, at most 300. |
-| `FASTAPI_WEBSOCKET_PING_TIMEOUT_SECONDS` | Greater than 0, at most 300. |
-| `FASTAPI_WEBSOCKET_MAX_MESSAGE_BYTES` | From 1 to 16777216. |
-| `FASTAPI_WEBSOCKET_PER_MESSAGE_DEFLATE` | `false`. `true` is not supported. |
-| `FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX` | `mainsequence.ws-ticket.` |
+| `FASTAPI_CORS_ALLOW_ORIGINS` | Comma-separated allowed origins. Unset or empty means none. A wildcard must be the whole leftmost label, as in `https://*.example.com`, and matches exactly one label. |
+| `FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX` | `mainsequence.ws-ticket.` Unset means that value. |
+
+A value that is set and invalid raises `RuntimeSettingsError` at install.
 
 A process is hosted when any of `APP_NAME`, `FASTAPI_PUBLIC_BASE_URL`,
 `MAINSEQUENCE_CALLER_ASSERTION_ISSUER` or
 `MAINSEQUENCE_CALLER_ASSERTION_JWKS_URL` is set. Both SDKs use the same list.
 
-- Hosted: all six settings are required. A missing or invalid one raises
-  `RuntimeSettingsError` at install.
-- Not hosted: none is required, and each one that is set is checked as if
-  hosted.
-  - `FASTAPI_CORS_ALLOW_ORIGINS` set and not empty: the CORS layer and the
-    WebSocket check are installed from that list alone. The reserved prefix
-    comes from `FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX` when set, otherwise
-    the canonical value. Unset or empty: both are skipped.
-  - The four server limits (ping interval, ping timeout, largest message,
-    per-message deflate): all four set, they are returned; none set, the call
-    returns `None`; only some set raises `RuntimeSettingsError`.
-  - With nothing set, only the health answer and the request log are
-    installed. This is the usual case on a developer's machine.
+- CORS is installed when the origin list is not empty.
+- The WebSocket check is installed when the origin list is not empty, or when
+  the process is hosted. A hosted application without an origin list therefore
+  refuses every WebSocket that a browser opens.
+- With nothing set and not hosted, only the health answer and the request log
+  are installed. This is the usual case on a developer's machine, and in a
+  test that builds the application.
 
 The log lines also carry deployment identifiers when the platform sets them,
 such as `MAINSEQUENCE_ORGANIZATION_ENVIRONMENT_UID`.

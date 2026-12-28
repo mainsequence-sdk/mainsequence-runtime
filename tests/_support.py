@@ -34,10 +34,6 @@ def runtime_environment(**overrides: str) -> dict[str, str]:
     """The settings the platform backend gives a hosted process."""
 
     environment = {
-        "FASTAPI_WEBSOCKET_PING_INTERVAL_SECONDS": "20",
-        "FASTAPI_WEBSOCKET_PING_TIMEOUT_SECONDS": "20",
-        "FASTAPI_WEBSOCKET_MAX_MESSAGE_BYTES": "16777216",
-        "FASTAPI_WEBSOCKET_PER_MESSAGE_DEFLATE": "false",
         "FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX": "mainsequence.ws-ticket.",
         "FASTAPI_CORS_ALLOW_ORIGINS": "HTTPS://EXAMPLE.COM/,https://*.sites.example.org",
     }

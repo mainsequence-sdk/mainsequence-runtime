@@ -14,13 +14,12 @@ application adds:
   configures.
 - CORS from `FASTAPI_CORS_ALLOW_ORIGINS`, with exact and one-label wildcard
   origins.
-- The WebSocket check and the settings loader for the six `FASTAPI_*`
-  variables, with the server limits returned as plain data.
-- Outside a hosted process no setting is required: `FASTAPI_CORS_ALLOW_ORIGINS`
-  alone installs CORS and the WebSocket check, the four server limits are read
-  only when all four are set (only some is an error), and without them the
-  installer returns `None`. With nothing set, CORS and the WebSocket check are
-  skipped.
+- The WebSocket check, from the same origin list and the reserved prefix in
+  `FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX`.
+- No setting is required, hosted or not. CORS is installed when the origin
+  list is not empty; the WebSocket check when the list is not empty or the
+  process is hosted. The server's own limits (WebSocket ping, largest message)
+  are not read.
 - `request_log`, `cors` and `websocket_check` (all `True` by default) leave out
   the matching layer; the health answer is always installed, and with `cors`
   and `websocket_check` both false the CORS and WebSocket settings are not read.

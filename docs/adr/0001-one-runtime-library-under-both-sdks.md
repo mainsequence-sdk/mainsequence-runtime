@@ -94,37 +94,36 @@ requires at least that version.
 
 ## Settings it reads
 
-The platform backend sets six variables on every hosted application:
-`FASTAPI_CORS_ALLOW_ORIGINS`, `FASTAPI_WEBSOCKET_PING_INTERVAL_SECONDS`,
-`FASTAPI_WEBSOCKET_PING_TIMEOUT_SECONDS`, `FASTAPI_WEBSOCKET_MAX_MESSAGE_BYTES`,
-`FASTAPI_WEBSOCKET_PER_MESSAGE_DEFLATE` and
-`FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX`. Their names and their checks are
-unchanged.
+Two variables, which the platform backend sets on every hosted application:
+`FASTAPI_CORS_ALLOW_ORIGINS` and `FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX`.
+Their names and their checks are unchanged.
+
+Neither is required, hosted or not. A missing origin list is an empty one, and
+a missing prefix is the canonical value. A value that is set and invalid fails
+at install.
 
 A process is hosted when any of `APP_NAME`, `FASTAPI_PUBLIC_BASE_URL`,
 `MAINSEQUENCE_CALLER_ASSERTION_ISSUER` or
 `MAINSEQUENCE_CALLER_ASSERTION_JWKS_URL` is set. This is the list both SDKs
 already use.
 
-- When hosted, a missing or invalid setting fails at install, as the wrapping
-  program failed at start.
-- When not hosted and none of the six is set, the installer skips the CORS
-  layer and the WebSocket check. A developer can then run the application on
-  their own machine without platform settings.
+- CORS is installed when the origin list is not empty.
+- The WebSocket check is installed when the origin list is not empty or the
+  process is hosted. A hosted application without an origin list refuses every
+  WebSocket a browser opens, as it did under the wrapping program.
+- Not hosted and nothing set, the installer skips both. A developer can run
+  the application on their own machine without platform settings.
 
-When not hosted, no setting is required and each layer uses what is set.
-`FASTAPI_CORS_ALLOW_ORIGINS` alone is enough for CORS and the WebSocket check,
-so a local browser client works without the other five. The reserved prefix
-defaults to the canonical value. The four server limits are read only when all
-four are set; only some of them set is refused as a likely typo. Without them
-the installer returns `None`, meaning there are no limits to give the server.
+A missing setting never widens access: without an origin list no browser
+origin is allowed. So requiring the settings would add no protection, and it
+would stop every application that is built with only the hosted variables
+set, as an application's own tests do.
 
-The server limits (ping interval and timeout, maximum message size, message
-compression) are returned as plain data. The SDK gives them to its server. The
-library does not depend on any server.
-
-The log lines read the deployment identifiers the platform sets, such as
-`MAINSEQUENCE_ORGANIZATION_ENVIRONMENT_UID`, and `LOG_LEVEL` and `LOG_FORMAT`.
+The wrapping program also read four limits of the server (WebSocket ping
+interval and timeout, largest message, message compression) and gave them to
+the server it started. The library starts no server and gives nothing to one,
+so it does not read them. The platform gives them to the server directly, as
+that server's own settings.
 
 ## Logging
 

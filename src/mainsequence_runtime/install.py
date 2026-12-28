@@ -21,6 +21,11 @@ Order, outermost first:
 
 The health answer is always installed. The caller may leave out the request
 log, CORS or the WebSocket check when it provides its own.
+
+No setting is required. CORS is installed when the origin list is not empty.
+The WebSocket check is installed when the origin list is not empty or the
+process is hosted, so a hosted application without an origin list refuses
+every browser WebSocket.
 """
 
 from __future__ import annotations
@@ -43,14 +48,7 @@ from .health import (
 )
 from .origins import OriginPolicyError, cors_origin_rules
 from .request_log import DEFAULT_COMPONENT, DEFAULT_RUNTIME_KIND, wrap_request_log
-from .settings import (
-    OriginPolicy,
-    RuntimeSettings,
-    RuntimeSettingsError,
-    is_hosted,
-    load_runtime_settings,
-    load_unhosted_settings,
-)
+from .settings import OriginPolicy, RuntimeSettingsError, is_hosted, load_origin_policy
 from .websocket import WebSocketPolicyMiddleware
 
 _INSTALLED_MARK = "_mainsequence_runtime_layers"
@@ -58,15 +56,6 @@ _INSTALLED_MARK = "_mainsequence_runtime_layers"
 
 class RuntimeLayersInstallError(RuntimeError):
     """Raised when the runtime layers cannot be guaranteed to be the outermost ones."""
-
-
-def _settings_for(
-    environment: Mapping[str, str],
-) -> tuple[RuntimeSettings | None, OriginPolicy | None]:
-    if is_hosted(environment):
-        settings = load_runtime_settings(environment)
-        return settings, settings
-    return load_unhosted_settings(environment)
 
 
 def _cors_rules(
@@ -100,7 +89,7 @@ def install_runtime_layers(
     request_log: bool = True,
     cors: bool = True,
     websocket_check: bool = True,
-) -> RuntimeSettings | None:
+) -> None:
     """Install the platform's runtime layers around ``app``, outside everything else.
 
     Call it once, while the application is being built, for example right after
@@ -113,26 +102,21 @@ def install_runtime_layers(
     The health answer is always installed. ``request_log=False`` leaves out
     the lifecycle, HTTP and WebSocket log layers; ``cors=False`` leaves out the
     CORS layer; ``websocket_check=False`` leaves out the WebSocket check. When
-    both ``cors`` and ``websocket_check`` are false, the CORS and WebSocket
-    settings are not read at all and ``None`` is returned, hosted or not.
+    both ``cors`` and ``websocket_check`` are false, the two settings are not
+    read at all.
 
-    A hosted process needs all six CORS and WebSocket settings. A process that
-    is not hosted needs none: CORS and the WebSocket check are installed when
-    ``FASTAPI_CORS_ALLOW_ORIGINS`` is set and not empty, with the reserved
-    prefix from its variable or the canonical value, and the four server limits
-    are read when all four are set.
-
-    Return the settings that were read, so the caller can give
-    ``settings.server_limits()`` to its server; or ``None`` when there are no
-    server limits to give it. ``None`` happens only in a process that is not
-    hosted, and CORS and the WebSocket check may still be installed then.
+    No setting is required, hosted or not. CORS is installed when
+    ``FASTAPI_CORS_ALLOW_ORIGINS`` is set and not empty. The WebSocket check is
+    installed when that list is not empty or the process is hosted; the
+    reserved prefix comes from its variable or is the canonical value. The
+    limits of the server that runs the application are that server's own
+    settings and are not read.
 
     Raise ``RuntimeLayersInstallError`` when the middleware stack is already
     built or the layers are already installed, ``RuntimeSettingsError`` when a
-    setting is missing in a hosted process, invalid, or when only some of the
-    four server limits are set, and
-    ``DeploymentHealthRouteCollisionError`` when the application declares the
-    reserved health path (checked now and again when the stack is built).
+    setting is invalid, and ``DeploymentHealthRouteCollisionError`` when the
+    application declares the reserved health path (checked now and again when
+    the stack is built).
     """
 
     if not isinstance(app, Starlette):
@@ -149,10 +133,12 @@ def install_runtime_layers(
         )
 
     require_deployment_health_path_available(app)
-    settings, policy = (
-        _settings_for(os.environ if environment is None else environment)
-        if cors or websocket_check
-        else (None, None)
+    source = os.environ if environment is None else environment
+    policy = load_origin_policy(source) if cors or websocket_check else None
+    websocket_policy = (
+        policy
+        if websocket_check and policy is not None and (policy.allowed_origins or is_hosted(source))
+        else None
     )
     logger = get_logger(f"mainsequence_runtime.{component}")
     exact_origins, allow_origin_regex = _cors_rules(policy, logger, enabled=cors)
@@ -166,8 +152,8 @@ def install_runtime_layers(
         # checked again once the application is complete.
         require_deployment_health_path_available(app)
         stack = build_application_stack()
-        if websocket_check and policy is not None:
-            stack = WebSocketPolicyMiddleware(stack, settings=policy)
+        if websocket_policy is not None:
+            stack = WebSocketPolicyMiddleware(stack, settings=websocket_policy)
         if exact_origins or allow_origin_regex is not None:
             stack = CORSMiddleware(
                 stack,
@@ -188,7 +174,6 @@ def install_runtime_layers(
     setattr(build_middleware_stack, _INSTALLED_MARK, True)
     app.build_middleware_stack = build_middleware_stack  # type: ignore[method-assign]
     setattr(app.state, RUNTIME_HEALTH_ABI_VERSION_STATE_ATTRIBUTE, RUNTIME_HEALTH_ABI_VERSION)
-    return settings
 
 
 __all__ = [

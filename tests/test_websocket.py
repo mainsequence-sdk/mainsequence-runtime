@@ -8,15 +8,12 @@ from fastapi import FastAPI, WebSocket
 from mainsequence_runtime import (
     FASTAPI_CORS_ALLOW_ORIGINS,
     FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX,
-    FASTAPI_WEBSOCKET_MAX_MESSAGE_BYTES,
-    FASTAPI_WEBSOCKET_PER_MESSAGE_DEFLATE,
-    FASTAPI_WEBSOCKET_PING_INTERVAL_SECONDS,
-    FASTAPI_WEBSOCKET_PING_TIMEOUT_SECONDS,
+    WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX,
     WEBSOCKET_BRIDGE_SUBPROTOCOL,
-    RuntimeSettings,
+    OriginPolicy,
     RuntimeSettingsError,
     WebSocketPolicyMiddleware,
-    load_runtime_settings,
+    load_origin_policy,
 )
 from mainsequence_runtime.request_log import wrap_request_log
 
@@ -62,65 +59,55 @@ async def _discard_send(_message):
     return None
 
 
-class RuntimeSettingsTests(unittest.TestCase):
-    def test_policy_is_normalized_and_server_limits_are_plain_data(self):
-        settings = load_runtime_settings(runtime_environment())
+class OriginPolicyTests(unittest.TestCase):
+    def test_policy_is_normalized(self):
+        policy = load_origin_policy(runtime_environment())
 
         self.assertEqual(
-            settings.allowed_origins,
+            policy.allowed_origins,
             (
                 "https://example.com",
                 "https://*.sites.example.org",
             ),
         )
-        self.assertEqual(
-            settings.server_limits(),
-            {
-                "ping_interval_seconds": 20.0,
-                "ping_timeout_seconds": 20.0,
-                "max_message_bytes": 16777216,
-                "per_message_deflate": False,
-            },
-        )
+        self.assertEqual(policy.auth_subprotocol_prefix, WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX)
 
-    def test_policy_requires_every_projected_value(self):
+    def test_no_value_is_required(self):
+        self.assertEqual(load_origin_policy({}), OriginPolicy())
         for name in (
-            FASTAPI_WEBSOCKET_PING_INTERVAL_SECONDS,
-            FASTAPI_WEBSOCKET_PING_TIMEOUT_SECONDS,
-            FASTAPI_WEBSOCKET_MAX_MESSAGE_BYTES,
-            FASTAPI_WEBSOCKET_PER_MESSAGE_DEFLATE,
             FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX,
             FASTAPI_CORS_ALLOW_ORIGINS,
         ):
             with self.subTest(name=name):
                 environment = runtime_environment()
                 del environment[name]
-                with self.assertRaises(RuntimeSettingsError):
-                    load_runtime_settings(environment)
+                load_origin_policy(environment)
 
-    def test_rejects_unsupported_or_unbounded_policy(self):
+    def test_the_server_limits_are_not_read(self):
+        policy = load_origin_policy(
+            runtime_environment(
+                FASTAPI_WEBSOCKET_PING_INTERVAL_SECONDS="0",
+                FASTAPI_WEBSOCKET_MAX_MESSAGE_BYTES="not-a-number",
+            )
+        )
+
+        self.assertEqual(policy, load_origin_policy(runtime_environment()))
+
+    def test_rejects_an_invalid_value(self):
         invalid_values = {
-            FASTAPI_WEBSOCKET_PING_INTERVAL_SECONDS: "0",
-            FASTAPI_WEBSOCKET_PING_TIMEOUT_SECONDS: "nan",
-            FASTAPI_WEBSOCKET_MAX_MESSAGE_BYTES: "16777217",
-            FASTAPI_WEBSOCKET_PER_MESSAGE_DEFLATE: "true",
             FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX: "another-prefix.",
             FASTAPI_CORS_ALLOW_ORIGINS: "*",
         }
         for name, value in invalid_values.items():
             with self.subTest(name=name):
                 with self.assertRaises(RuntimeSettingsError):
-                    load_runtime_settings(runtime_environment(**{name: value}))
+                    load_origin_policy(runtime_environment(**{name: value}))
 
 
 class WebSocketPolicyMiddlewareTests(unittest.TestCase):
     @staticmethod
     def _settings():
-        return RuntimeSettings(
-            ping_interval_seconds=20,
-            ping_timeout_seconds=20,
-            max_message_bytes=16777216,
-            per_message_deflate=False,
+        return OriginPolicy(
             allowed_origins=(
                 "https://allowed.example.com",
                 "https://*.sites.example.org",
@@ -201,11 +188,7 @@ class WebSocketIntegrationTests(unittest.TestCase):
             await websocket.send_bytes(binary_payload)
             await websocket.close(code=1000)
 
-        settings = RuntimeSettings(
-            ping_interval_seconds=20,
-            ping_timeout_seconds=20,
-            max_message_bytes=16777216,
-            per_message_deflate=False,
+        settings = OriginPolicy(
             allowed_origins=("https://allowed.example.com",),
         )
         app.add_middleware(WebSocketPolicyMiddleware, settings=settings)

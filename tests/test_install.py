@@ -19,7 +19,6 @@ from starlette.websockets import WebSocketDisconnect
 from mainsequence_runtime import (
     DEPLOYMENT_HEALTH_PATH,
     RuntimeLayersInstallError,
-    RuntimeSettings,
     RuntimeSettingsError,
     install_runtime_layers,
 )
@@ -232,7 +231,7 @@ def test_not_hosted_without_settings_skips_cors_and_the_websocket_check() -> Non
         await websocket.send_text("hello")
         await websocket.close()
 
-    assert install_runtime_layers(app, environment={}) is None
+    install_runtime_layers(app, environment={})
 
     with TestClient(app) as client:
         response = client.get("/missing", headers={"Origin": ALLOWED_ORIGIN})
@@ -244,26 +243,56 @@ def test_not_hosted_without_settings_skips_cors_and_the_websocket_check() -> Non
     assert "access-control-allow-origin" not in response.headers
 
 
-def test_hosted_without_settings_fails_at_install() -> None:
+def test_hosted_without_settings_installs_and_refuses_every_browser_websocket() -> None:
     for variable in (
         "APP_NAME",
         "FASTAPI_PUBLIC_BASE_URL",
         "MAINSEQUENCE_CALLER_ASSERTION_ISSUER",
         "MAINSEQUENCE_CALLER_ASSERTION_JWKS_URL",
     ):
-        with pytest.raises(RuntimeSettingsError):
-            install_runtime_layers(FastAPI(), environment={variable: "set"})
+        app = _echo_application()
+        install_runtime_layers(app, environment={variable: "set"})
+
+        with TestClient(app) as client:
+            health = client.get(DEPLOYMENT_HEALTH_PATH)
+            response = client.get("/items", headers={"Origin": ALLOWED_ORIGIN})
+            assert not _websocket_accepted(client, ALLOWED_ORIGIN)
+
+        assert health.status_code == 200
+        assert response.status_code == 200
+        assert "access-control-allow-origin" not in response.headers
 
 
 def test_an_empty_hosted_variable_does_not_mean_hosted() -> None:
-    assert install_runtime_layers(FastAPI(), environment={"APP_NAME": ""}) is None
+    app = _echo_application()
+    install_runtime_layers(app, environment={"APP_NAME": ""})
+
+    with TestClient(app) as client:
+        assert _websocket_accepted(client, "https://anyone.example.net")
 
 
-def test_settings_present_but_invalid_fail_at_install_even_when_not_hosted() -> None:
-    with pytest.raises(RuntimeSettingsError):
+def test_the_server_limits_are_not_read() -> None:
+    app = _echo_application()
+    install_runtime_layers(
+        app,
+        environment={
+            **_hosted_environment(),
+            "FASTAPI_WEBSOCKET_PING_INTERVAL_SECONDS": "0",
+            "FASTAPI_WEBSOCKET_MAX_MESSAGE_BYTES": "not-a-number",
+        },
+    )
+
+    with TestClient(app) as client:
+        response = client.get("/items", headers={"Origin": ALLOWED_ORIGIN})
+
+    assert response.headers["access-control-allow-origin"] == ALLOWED_ORIGIN
+
+
+def test_settings_present_but_invalid_fail_at_install_hosted_or_not() -> None:
+    with pytest.raises(RuntimeSettingsError, match="FASTAPI_CORS_ALLOW_ORIGINS"):
         install_runtime_layers(
             FastAPI(),
-            environment=runtime_environment(FASTAPI_WEBSOCKET_PING_INTERVAL_SECONDS="0"),
+            environment={**HOSTED, "FASTAPI_CORS_ALLOW_ORIGINS": "*"},
         )
     with pytest.raises(RuntimeSettingsError, match="FASTAPI_CORS_ALLOW_ORIGINS"):
         install_runtime_layers(
@@ -284,16 +313,14 @@ def test_install_reads_os_environ_by_default(monkeypatch: pytest.MonkeyPatch) ->
     for name, value in _hosted_environment().items():
         monkeypatch.setenv(name, value)
 
-    settings = install_runtime_layers(FastAPI())
+    app = _echo_application()
+    install_runtime_layers(app)
 
-    assert isinstance(settings, RuntimeSettings)
-    assert settings.allowed_origins == (ALLOWED_ORIGIN,)
-    assert settings.server_limits() == {
-        "ping_interval_seconds": 20.0,
-        "ping_timeout_seconds": 20.0,
-        "max_message_bytes": 16777216,
-        "per_message_deflate": False,
-    }
+    with TestClient(app) as client:
+        response = client.get("/items", headers={"Origin": ALLOWED_ORIGIN})
+        assert not _websocket_accepted(client, "https://other.example.com")
+
+    assert response.headers["access-control-allow-origin"] == ALLOWED_ORIGIN
 
 
 def test_hosted_with_no_allowed_origins_installs_no_cors_but_checks_websockets() -> None:
@@ -307,11 +334,9 @@ def test_hosted_with_no_allowed_origins_installs_no_cors_but_checks_websockets()
     def items() -> dict[str, bool]:
         return {"ok": True}
 
-    settings = install_runtime_layers(
+    install_runtime_layers(
         app, environment={**HOSTED, **runtime_environment(FASTAPI_CORS_ALLOW_ORIGINS="")}
     )
-    assert settings is not None
-    assert settings.allowed_origins == ()
 
     with TestClient(app) as client:
         response = client.get("/items", headers={"Origin": ALLOWED_ORIGIN})
@@ -399,10 +424,9 @@ def test_health_answer_alone_needs_no_settings_even_when_hosted(
     health_recorder = RecordingLogger()
     monkeypatch.setattr("mainsequence_runtime.health.get_logger", lambda _name: health_recorder)
 
-    settings = install_runtime_layers(
+    install_runtime_layers(
         app, environment=HOSTED, request_log=False, cors=False, websocket_check=False
     )
-    assert settings is None
 
     with TestClient(app) as client:
         health = client.get(DEPLOYMENT_HEALTH_PATH)
@@ -464,8 +488,7 @@ def test_request_log_false_leaves_out_only_the_request_log(
 ) -> None:
     app = _echo_application()
     recorder = _recording(monkeypatch)
-    settings = install_runtime_layers(app, environment=_hosted_environment(), request_log=False)
-    assert isinstance(settings, RuntimeSettings)
+    install_runtime_layers(app, environment=_hosted_environment(), request_log=False)
 
     with TestClient(app) as client:
         assert client.get(DEPLOYMENT_HEALTH_PATH).status_code == 200
@@ -481,8 +504,7 @@ def test_request_log_false_leaves_out_only_the_request_log(
 def test_cors_false_leaves_out_only_cors(monkeypatch: pytest.MonkeyPatch) -> None:
     app = _echo_application()
     recorder = _recording(monkeypatch)
-    settings = install_runtime_layers(app, environment=_hosted_environment(), cors=False)
-    assert isinstance(settings, RuntimeSettings)
+    install_runtime_layers(app, environment=_hosted_environment(), cors=False)
 
     with TestClient(app) as client:
         assert client.get(DEPLOYMENT_HEALTH_PATH).status_code == 200
@@ -500,8 +522,7 @@ def test_websocket_check_false_leaves_out_only_the_websocket_check(
 ) -> None:
     app = _echo_application()
     recorder = _recording(monkeypatch)
-    settings = install_runtime_layers(app, environment=_hosted_environment(), websocket_check=False)
-    assert isinstance(settings, RuntimeSettings)
+    install_runtime_layers(app, environment=_hosted_environment(), websocket_check=False)
 
     with TestClient(app) as client:
         assert client.get(DEPLOYMENT_HEALTH_PATH).status_code == 200
@@ -516,21 +537,10 @@ def test_websocket_check_false_leaves_out_only_the_websocket_check(
     assert [event["outcome"] for event in connections] == ["success"]
 
 
-def test_hosted_without_settings_still_fails_when_one_of_cors_or_websocket_check_is_on() -> None:
-    with pytest.raises(RuntimeSettingsError):
-        install_runtime_layers(FastAPI(), environment=HOSTED, cors=False)
-    with pytest.raises(RuntimeSettingsError):
-        install_runtime_layers(FastAPI(), environment=HOSTED, websocket_check=False)
-
-
 def test_not_hosted_origin_list_alone_installs_cors_and_the_websocket_check() -> None:
     app = _echo_application()
 
-    settings = install_runtime_layers(
-        app, environment={"FASTAPI_CORS_ALLOW_ORIGINS": ALLOWED_ORIGIN}
-    )
-    # No server limits were set, so there are none to give the server.
-    assert settings is None
+    install_runtime_layers(app, environment={"FASTAPI_CORS_ALLOW_ORIGINS": ALLOWED_ORIGIN})
 
     with TestClient(app) as client:
         allowed = client.get("/items", headers={"Origin": ALLOWED_ORIGIN})
@@ -558,31 +568,15 @@ def test_not_hosted_origin_list_uses_the_canonical_reserved_prefix() -> None:
         pass  # pragma: no cover
 
 
-def test_not_hosted_with_all_four_server_limits_returns_them() -> None:
-    environment = runtime_environment(FASTAPI_CORS_ALLOW_ORIGINS=ALLOWED_ORIGIN)
-    del environment["FASTAPI_WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX"]
+def test_hosted_with_only_the_origin_list_installs_cors_and_the_websocket_check() -> None:
+    app = _echo_application()
+    install_runtime_layers(
+        app, environment={**HOSTED, "FASTAPI_CORS_ALLOW_ORIGINS": ALLOWED_ORIGIN}
+    )
 
-    settings = install_runtime_layers(FastAPI(), environment=environment)
+    with TestClient(app) as client:
+        response = client.get("/items", headers={"Origin": ALLOWED_ORIGIN})
+        assert _websocket_accepted(client, ALLOWED_ORIGIN)
+        assert not _websocket_accepted(client, "https://other.example.com")
 
-    assert isinstance(settings, RuntimeSettings)
-    assert settings.allowed_origins == (ALLOWED_ORIGIN,)
-    assert settings.auth_subprotocol_prefix == "mainsequence.ws-ticket."
-    assert settings.server_limits()["max_message_bytes"] == 16777216
-
-
-def test_not_hosted_with_only_some_server_limits_fails_at_install() -> None:
-    with pytest.raises(RuntimeSettingsError, match="FASTAPI_WEBSOCKET_PING_TIMEOUT_SECONDS"):
-        install_runtime_layers(
-            FastAPI(),
-            environment={
-                "FASTAPI_CORS_ALLOW_ORIGINS": ALLOWED_ORIGIN,
-                "FASTAPI_WEBSOCKET_PING_INTERVAL_SECONDS": "20",
-            },
-        )
-
-
-def test_hosted_with_only_the_origin_list_still_fails_at_install() -> None:
-    with pytest.raises(RuntimeSettingsError):
-        install_runtime_layers(
-            FastAPI(), environment={**HOSTED, "FASTAPI_CORS_ALLOW_ORIGINS": ALLOWED_ORIGIN}
-        )
+    assert response.headers["access-control-allow-origin"] == ALLOWED_ORIGIN
